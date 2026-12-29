@@ -351,7 +351,7 @@ select option{background:var(--card);}
       <div class="fiado-hint" id="dCartaoHint" style="display:none;"><strong>&#128179; Despesa no cartao:</strong> vai pra fatura do cartao escolhido (aba <strong>Cartao a Pagar</strong>), consolidada conforme o vencimento. Nao sai do Caixa/conta corrente agora.</div>
       <div class="form-group" id="dContaGroup">
         <label>&#127974; Conta (de onde saiu o dinheiro)</label>
-        <select id="dConta" onchange="onSelectContaCorrenteChange(this)">
+        <select id="dConta">
           <option value="Caixa">Caixa</option>
         </select>
       </div>
@@ -385,11 +385,10 @@ select option{background:var(--card);}
   <div class="tab-panel" id="tabCaixa">
     <button class="btn btn-outline btn-sm" onclick="imprimirResumoDia()" style="margin-bottom:14px;">&#128424; Imprimir resumo do dia</button>
 
-    <div class="form-group">
-      <label>&#127974; Ver resumo de qual conta</label>
-      <select id="caixaContaSelect" onchange="onCaixaContaChange()">
-        <option value="Caixa">Caixa (dinheiro c/ funcionario)</option>
-      </select>
+    <div class="form-group" id="caixaContaEspecificaGroup" style="display:none;">
+      <label>Qual conta corrente</label>
+      <select id="caixaContaSelect" onchange="onCaixaContaChange()"></select>
+      <div class="fiado-hint" id="caixaSemContaHint" style="display:none;">Nenhuma conta corrente cadastrada ainda. Escolha "+ Nova conta corrente..." acima pra cadastrar a primeira.</div>
     </div>
 
     <button class="btn btn-outline btn-sm" onclick="promptTransferir()" style="margin-bottom:14px;">&#8646; Transferir pra conta corrente</button>
@@ -548,7 +547,40 @@ select option{background:var(--card);}
       </div>
     </div>
 
-    <div class="section-title">&#128230; Estoque atual</div>
+    <div class="toggle-row">
+      <div class="section-title" style="margin:0;">&#128230; Estoque atual</div>
+      <button class="btn btn-primary btn-sm" onclick="abrirFormNovoProduto()">+ Novo produto</button>
+    </div>
+
+    <div class="mini-form" id="formNovoProduto">
+      <div class="form-group">
+        <label>Nome do produto</label>
+        <input type="text" id="npNome" placeholder="Ex: Agua 10L, Carvao 5kg..."/>
+      </div>
+      <div class="row-2">
+        <div class="form-group">
+          <label>Emoji (opcional)</label>
+          <input type="text" id="npEmoji" placeholder="📦" maxlength="4"/>
+        </div>
+        <div class="form-group">
+          <label>Estoque minimo</label>
+          <input type="number" step="1" min="0" id="npEstoqueMinimo" placeholder="0"/>
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="form-group">
+          <label>Preco de venda (R$)</label>
+          <input type="number" step="0.01" id="npPreco" placeholder="0,00"/>
+        </div>
+        <div class="form-group">
+          <label>Custo (opcional)</label>
+          <input type="number" step="0.01" id="npCusto" placeholder="0,00"/>
+        </div>
+      </div>
+      <div class="fiado-hint">Cadastra o produto com estoque zerado. Pra dar entrada na quantidade, use a tela de Compras ou "Entrada de estoque" depois.</div>
+      <button class="btn btn-primary" onclick="salvarNovoProduto()">&#128190; Cadastrar produto</button>
+    </div>
+
     <div id="listaEstoque"><div class="empty-hint">Carregando...</div></div>
   </div>
 
@@ -694,7 +726,7 @@ select option{background:var(--card);}
 
       <div class="form-group" id="cContaGroup">
         <label>&#127974; Conta (de onde saiu o dinheiro)</label>
-        <select id="cConta" onchange="onSelectContaCorrenteChange(this)">
+        <select id="cConta">
           <option value="Caixa">Caixa</option>
         </select>
       </div>
@@ -745,6 +777,7 @@ select option{background:var(--card);}
   <button class="tabbar-btn" onclick="trocarTab('Compras',this)"><span class="ic">&#128666;</span>Compras</button>
   <button class="tabbar-btn" onclick="trocarTab('Despesas',this)"><span class="ic">&#128181;</span>Despesas</button>
   <button class="tabbar-btn" onclick="trocarTab('Caixa',this)"><span class="ic">&#128200;</span>Caixa</button>
+  <button class="tabbar-btn" onclick="trocarTab('ContaCorrente',this)"><span class="ic">&#127974;</span>Conta Corr.</button>
   <button class="tabbar-btn" onclick="trocarTab('Estoque',this)"><span class="ic">&#128721;</span>Estoque</button>
   <button class="tabbar-btn" onclick="trocarTab('Fiado',this)"><span class="ic">&#128210;</span>Receber</button>
   <button class="tabbar-btn" onclick="trocarTab('Pagar',this)"><span class="ic">&#129534;</span>Pagar</button>
@@ -830,7 +863,7 @@ function invalidarCacheContasECartoes(){
 function listarContasCorrentesCache(){
   if(_cacheContasCorrentes) return Promise.resolve(_cacheContasCorrentes);
   return jsonpCall('listarContasCorrentes', {}).then(function(d){
-    _cacheContasCorrentes = (d && d.ok && d.contas) ? d.contas : [];
+    _cacheContasCorrentes = (d && d.ok && d.contasCorrentes) ? d.contasCorrentes : [];
     return _cacheContasCorrentes;
   }).catch(function(){ return []; });
 }
@@ -843,42 +876,26 @@ function listarCartoesCreditoCache(){
   }).catch(function(){ return []; });
 }
 
-// Preenche um <select> com "Caixa" (opcional) + as contas correntes
-// cadastradas (usadas em algum lugar) + "+ Nova conta corrente...". Ao
-// escolher "+ Nova", pede o nome por prompt e adiciona na hora (a conta so
-// fica "de verdade" registrada quando usada em algum lancamento).
+// Preenche um <select> com "Caixa" (opcional) + as contas correntes ja
+// cadastradas. So lista, nao da pra criar uma nova aqui -- cadastro de
+// conta corrente nova so acontece na aba Caixa > Conta corrente (pedido do
+// Jerffson, pra nao espalhar "+ Nova..." em todo formulario).
 function popularSelectContasCorrentes(selectEl, valorAtual, incluirCaixa){
   return listarContasCorrentesCache().then(function(contas){
     var opts = '';
     if(incluirCaixa) opts += '<option value="Caixa">Caixa</option>';
-    // Garante que o valor atual apareca na lista mesmo que ainda nao tenha
-    // sido "visto" em nenhum lancamento (conta nova digitada agora mesmo).
     var todas = contas.slice();
+    // Garante que o valor atual apareca na lista mesmo que seja uma conta
+    // que ja tinha sido escolhida antes (ex: editando um lancamento antigo).
     if(valorAtual && valorAtual!=='Caixa' && todas.indexOf(valorAtual)===-1) todas.push(valorAtual);
     todas.sort(function(a,b){return a.localeCompare(b);});
     todas.forEach(function(c){ opts += '<option value="'+c.replace(/"/g,'')+'">'+c+'</option>'; });
-    opts += '<option value="__nova__">+ Nova conta corrente...</option>';
-    selectEl.innerHTML = opts;
+    selectEl.innerHTML = opts || '<option value="Caixa">Caixa</option>';
     selectEl.value = valorAtual || (incluirCaixa ? 'Caixa' : (todas[0]||''));
     if(selectEl.value !== (valorAtual||'')){
-      // valorAtual nao bateu com nenhuma option (ex: pseudo-conta) -- tenta de novo sem forcar
       try{ selectEl.value = valorAtual; }catch(e){}
     }
   });
-}
-
-// Trata o "+ Nova conta corrente..." de qualquer <select> populado por
-// popularSelectContasCorrentes -- chamar no onchange do select.
-async function onSelectContaCorrenteChange(selectEl){
-  if(selectEl.value !== '__nova__') return;
-  var nome = await customPrompt('Nome da nova conta corrente (ex: Banco do Brasil, Nubank PJ...):', '', 'Nova conta corrente');
-  if(!nome || !nome.trim()){ selectEl.value = selectEl.querySelector('option') ? selectEl.querySelector('option').value : ''; return; }
-  nome = nome.trim();
-  var opt = document.createElement('option');
-  opt.value = nome; opt.textContent = nome;
-  selectEl.insertBefore(opt, selectEl.lastElementChild);
-  selectEl.value = nome;
-  _cacheContasCorrentes = null; // reconsulta da proxima vez (vai aparecer de verdade apos o 1o lancamento)
 }
 
 // Preenche um <select> com os cartoes de credito cadastrados + "+ Novo
@@ -1002,15 +1019,14 @@ function promptEscolha(message, opcoes, title, newPlaceholder, allowNew){
   if(allowNew===undefined) allowNew=true;
   return showModal({type:'choice', message:message, title:title||'Escolha uma opcao', choices:opcoes, allowNew:allowNew, newPlaceholder:newPlaceholder||'Digite uma nova opcao'});
 }
-// Modal de escolha de conta (Caixa + as contas correntes ja cadastradas),
-// com opcao de digitar uma conta corrente nova na hora -- usado no Dar
-// baixa pra capturar em qual conta o dinheiro efetivamente entrou/saiu.
+// Modal de escolha de conta (Caixa + as contas correntes ja cadastradas) --
+// usado no Dar baixa pra capturar em qual conta o dinheiro efetivamente
+// entrou/saiu. So da pra ESCOLHER entre as ja cadastradas (cadastro de conta
+// corrente nova so na aba Caixa > Conta corrente).
 async function promptConta(mensagem, titulo){
   var contas = await listarContasCorrentesCache();
   var opcoes = ['Caixa'].concat(contas);
-  var escolha = await promptEscolha(mensagem, opcoes, titulo||'Conta', 'Nome da conta corrente', true);
-  if(escolha) invalidarCacheContasECartoes();
-  return escolha;
+  return promptEscolha(mensagem, opcoes, titulo||'Conta', '', false);
 }
 document.addEventListener('keydown', function(ev){
   if(ev.key==='Enter' && document.getElementById('modalOverlay').classList.contains('show')){
@@ -1104,18 +1120,33 @@ function entrarNoApp(){
 }
 
 /* ---------- TABS ---------- */
-var headings = {Vender:'&#128722; Nova Venda', Compras:'&#128666; Compras', Despesas:'&#128181; Despesas', Caixa:'&#128200; Caixa', Estoque:'&#128230; Estoque', Fiado:'&#128210; Contas a Receber', Pagar:'&#129534; Contas a Pagar', CartoesReceber:'&#128179; Cartoes a Receber', CartaoPagar:'&#128176; Cartao a Pagar', Analise:'&#128202; Analise de Resultado'};
+var headings = {Vender:'&#128722; Nova Venda', Compras:'&#128666; Compras', Despesas:'&#128181; Despesas', Caixa:'&#128200; Caixa', ContaCorrente:'&#127974; Conta Corrente', Estoque:'&#128230; Estoque', Fiado:'&#128210; Contas a Receber', Pagar:'&#129534; Contas a Pagar', CartoesReceber:'&#128179; Cartoes a Receber', CartaoPagar:'&#128176; Cartao a Pagar', Analise:'&#128202; Analise de Resultado'};
 var tabsCarregadas = {};
+// "Caixa" e "Conta Corrente" sao duas abas separadas na barra (como o
+// Jerffson pediu -- a segregacao fica visivel nas abas, nao escondida dentro
+// de um toggle interno), mas as duas usam o mesmo painel/HTML por baixo:
+// so muda qual conta fica ativa e se o seletor de conta especifica aparece.
+var PAINEL_POR_ABA = { ContaCorrente: 'Caixa' };
 function trocarTab(nome, el){
   document.querySelectorAll('.tab-panel').forEach(function(p){p.classList.remove('active');});
-  document.getElementById('tab'+nome).classList.add('active');
+  document.getElementById('tab'+(PAINEL_POR_ABA[nome]||nome)).classList.add('active');
   document.querySelectorAll('.tabbar-btn').forEach(function(b){b.classList.remove('active');});
   el.classList.add('active');
   document.getElementById('tabHeading').innerHTML = headings[nome];
   window.scrollTo({top:0,behavior:'smooth'});
   if(nome==='Vender'){ carregarVendasRecentes(); }
   if(nome==='Despesas' && !tabsCarregadas.Despesas){ tabsCarregadas.Despesas=true; carregarDespesas('hoje'); }
-  if(nome==='Caixa' && !tabsCarregadas.Caixa){ tabsCarregadas.Caixa=true; popularSelectCaixa().then(function(){ carregarCaixa('hoje'); }); }
+  if(nome==='Caixa'){
+    document.getElementById('caixaContaEspecificaGroup').style.display='none';
+    aplicarContaCaixa('Caixa');
+  }
+  if(nome==='ContaCorrente'){
+    document.getElementById('caixaContaEspecificaGroup').style.display='block';
+    popularSelectCaixa().then(function(){
+      var v = document.getElementById('caixaContaSelect').value;
+      if(v && v!=='__nova__') aplicarContaCaixa(v);
+    });
+  }
   if(nome==='Estoque'){ carregarEstoque(); }
   if(nome==='Fiado'){ carregarFiado(); }
   if(nome==='Pagar'){ carregarPagar(); }
@@ -2032,24 +2063,48 @@ function carregarDespesas(periodo){
 /* ---------- CAIXA ---------- */
 var periodoAtual = 'hoje';
 var contaAtualCaixa = 'Caixa';
+// Duas abas separadas na barra (Caixa vs Conta Corrente), igual o Jerffson
+// pediu -- a segregacao fica visivel nas proprias abas. A conta corrente
+// especifica (ha varias) e escolhida no seletor que aparece so na aba
+// "Conta Corrente" (ver trocarTab). Unico lugar do app onde da pra cadastrar
+// do Jerffson: em Compras/Despesas/Dar baixa/Transferir so pode escolher
+// entre as ja cadastradas aqui).
 function popularSelectCaixa(){
   var sel = document.getElementById('caixaContaSelect');
-  var atual = contaAtualCaixa;
+  var hint = document.getElementById('caixaSemContaHint');
   return listarContasCorrentesCache().then(function(contas){
-    var opts = '<option value="Caixa">Caixa (dinheiro c/ funcionario)</option>';
-    contas.sort(function(a,b){return a.localeCompare(b);}).forEach(function(c){
-      opts += '<option value="'+c.replace(/"/g,'')+'">Conta corrente: '+c+'</option>';
-    });
+    contas = contas.slice().sort(function(a,b){return a.localeCompare(b);});
+    hint.style.display = contas.length ? 'none' : 'block';
+    var opts = contas.map(function(c){ return '<option value="'+c.replace(/"/g,'')+'">'+c+'</option>'; }).join('');
+    opts += '<option value="__nova__">+ Nova conta corrente...</option>';
     sel.innerHTML = opts;
+    var atual = (contaAtualCaixa!=='Caixa' && contas.indexOf(contaAtualCaixa)!==-1) ? contaAtualCaixa : (contas[0]||'__nova__');
     sel.value = atual;
-    if(sel.value !== atual) { contaAtualCaixa = 'Caixa'; sel.value = 'Caixa'; }
   });
 }
-function onCaixaContaChange(){
-  var conta = document.getElementById('caixaContaSelect').value;
-  contaAtualCaixa = conta;
-  var ehCaixa = conta==='Caixa';
-  document.getElementById('lblSaldoAtual').textContent = ehCaixa ? 'Em caixa (total geral)' : 'Em conta corrente "'+conta+'" (total geral)';
+async function onCaixaContaChange(){
+  var sel = document.getElementById('caixaContaSelect');
+  if(sel.value === '__nova__'){
+    var nome = await customPrompt('Nome da nova conta corrente (ex: Banco do Brasil, Nubank PJ...):', '', 'Nova conta corrente');
+    if(!nome || !nome.trim()){
+      var primeira = sel.querySelector('option:not([value="__nova__"])');
+      sel.value = primeira ? primeira.value : '__nova__';
+      if(sel.value==='__nova__') return;
+    } else {
+      nome = nome.trim();
+      var d = await jsonpCall('salvarContaCorrente', {nome: nome}).catch(function(){ return null; });
+      if(!d || !d.ok){ customAlert(d && d.erro ? d.erro : 'Erro ao cadastrar a conta.'); sel.value='__nova__'; return; }
+      invalidarCacheContasECartoes();
+      await popularSelectCaixa();
+      sel.value = nome;
+    }
+  }
+  aplicarContaCaixa(sel.value);
+}
+function aplicarContaCaixa(conta){
+  contaAtualCaixa = conta || 'Caixa';
+  var ehCaixa = contaAtualCaixa==='Caixa';
+  document.getElementById('lblSaldoAtual').textContent = ehCaixa ? 'Em caixa (total geral)' : 'Em conta corrente "'+contaAtualCaixa+'" (total geral)';
   document.getElementById('secaoFechamento').style.display = ehCaixa ? 'block' : 'none';
   document.getElementById('blocoSubSaldosCaixa').style.display = ehCaixa ? 'block' : 'none';
   carregarCaixa(periodoAtual);
@@ -2086,20 +2141,25 @@ function aplicarPeriodoPersonalizado(){
 
 // Transferencia agora e sempre entre o Caixa (dinheiro fisico ou PIX) e uma
 // conta corrente especifica (ha varias) -- pergunta a direcao, depois o lado
-// que falta em cada caso.
+// que falta em cada caso. So da pra ESCOLHER entre contas ja cadastradas
+// (cadastro de conta corrente nova so na aba Caixa > Conta corrente).
 async function promptTransferir(){
+  var contas = await listarContasCorrentesCache();
+  if(!contas.length){
+    customAlert('Voce ainda nao tem nenhuma conta corrente cadastrada. Va na aba Caixa, clique em "Conta corrente" e cadastre a primeira em "+ Nova conta corrente...".');
+    return;
+  }
   var direcao = await promptEscolha('Transferir de onde pra onde?', ['Caixa -> Conta corrente','Conta corrente -> Caixa'], 'Transferir', '', false);
   if(!direcao) return;
   var origem, destino;
-  var contas = await listarContasCorrentesCache();
   if(direcao==='Caixa -> Conta corrente'){
     var sub = await promptEscolha('De onde saiu, no Caixa?', ['Dinheiro','PIX'], 'Transferir', '', false);
     if(!sub) return;
-    destino = await promptEscolha('Para qual conta corrente foi?', contas, 'Transferir', 'Nome da conta corrente', true);
+    destino = await promptEscolha('Para qual conta corrente foi?', contas, 'Transferir', '', false);
     if(!destino) return;
     origem = sub;
   } else {
-    origem = await promptEscolha('De qual conta corrente saiu o dinheiro?', contas, 'Transferir', 'Nome da conta corrente', true);
+    origem = await promptEscolha('De qual conta corrente saiu o dinheiro?', contas, 'Transferir', '', false);
     if(!origem) return;
     destino = await promptEscolha('Para onde no Caixa foi?', ['Dinheiro','PIX'], 'Transferir', '', false);
     if(!destino) return;
@@ -2212,6 +2272,37 @@ function acharProdutoPorNome(lista, nome){
   var alvo = normalizarNome(nome);
   for(var i=0;i<lista.length;i++){ if(normalizarNome(lista[i].nome)===alvo) return lista[i]; }
   return null;
+}
+
+function abrirFormNovoProduto(){
+  document.getElementById('formNovoProduto').classList.toggle('open');
+}
+
+function salvarNovoProduto(){
+  var nome = document.getElementById('npNome').value.trim();
+  if(!nome){ customAlert('Informe o nome do produto.'); return; }
+  var params = {
+    nome: nome,
+    emoji: document.getElementById('npEmoji').value.trim(),
+    estoqueMinimo: parseInt(document.getElementById('npEstoqueMinimo').value,10) || 0,
+    preco: parseFloat(document.getElementById('npPreco').value) || 0,
+    custo: parseFloat(document.getElementById('npCusto').value) || 0
+  };
+  jsonpCall('novoProduto', params).then(function(d){
+    if(d && d.ok){
+      document.getElementById('npNome').value='';
+      document.getElementById('npEmoji').value='';
+      document.getElementById('npEstoqueMinimo').value='';
+      document.getElementById('npPreco').value='';
+      document.getElementById('npCusto').value='';
+      document.getElementById('formNovoProduto').classList.remove('open');
+      carregarEstoque();
+      carregarProdutos();
+      customAlert('Produto cadastrado! Ja aparece na lista do Estoque e na tela de Vender.');
+    } else {
+      customAlert(d && d.erro ? d.erro : 'Erro ao cadastrar produto.');
+    }
+  }).catch(function(){ customAlert('Erro de conexao.'); });
 }
 
 function carregarEstoque(){
